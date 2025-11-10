@@ -1,0 +1,192 @@
+<!-- devtools-block.html -->
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>DevTools検知デモ</title>
+<style>
+/* 検出時に出す全画面オーバーレイ */
+  #devtoolsBlock {
+    position:fixed;
+    inset:0;
+    background:#fffed6;
+    color:#000;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    text-align:center;
+    z-index:999999;
+    padding:24px;
+    box-sizing:border-box;
+    font-size:18px;
+    line-height:1.5;
+    transform:scale(1);
+    transition:opacity .25s ease;
+  }
+  #devtoolsBlock.hidden { display:none; opacity:0; pointer-events:none; }
+  #devtoolsBlock button {
+    margin-top:16px;
+    padding:10px 14px;
+    border-radius:8px;
+    border:none;
+    background:#fff;
+    color:#000;
+    font-weight:700;
+    cursor:pointer;
+  }
+</style>
+</head>
+<body>
+  <div id="app">
+    <h1>ページコンテンツ（通常時表示）</h1>
+    <p>このページは、開発者ツールを検知したら閲覧をブロックします（抑止用）。</p>
+  </div>
+<script>
+/* <![CDATA[ */
+    // 右クリック（コンテキストメニュー）禁止
+    document.addEventListener("contextmenu", function(event) {
+      event.preventDefault(); // デフォルトの右クリックメニューを無効化
+      ;
+    });
+
+    // F12（開発者ツール）も警告だけ出す（強制ではない）
+    document.addEventListener("keydown", function(event) {
+      if (event.key === "F12") {
+        ;
+        event.preventDefault();
+      }
+    });
+/*]]>*/
+</script>
+  <!-- 検出時に表示するオーバーレイ -->
+  <div id="devtoolsBlock" class="hidden" role="alert" aria-live="assertive">
+    <div>
+      <strong>コンテンツ保護のため、コンテンツを一時的に非表示にしています。</strong><br>
+      
+
+デベロッパーツールやWEB インスペクタが開かれていることを検知しました。お手数ですが、これらの開発者ツールを閉じてから、もう一度コンテンツにアクセスしてください。
+      <div><button id="retryBtn">コンテンツを再表示</button></div>
+    </div>
+  </div>
+
+<script>
+/*
+  DevTools検出スクリプト（複数の判定を組み合わせる）
+  - window size 差分（Docked DevTools）
+  - keydown（F12 / Ctrl+Shift+I など）
+  - console-detection（ログへの getter 呼び出しを利用。ただし常に有効とは限らない）
+  - interval で定期チェックしてフラグが立ったらオーバーレイを表示
+*/
+
+(function(){
+  const OVERLAY = document.getElementById('devtoolsBlock');
+  const RETRY = document.getElementById('retryBtn');
+
+  let devtoolsDetected = false;
+
+  // -- 1) サイズの差分による検出（DevToolsがドッキングしている場合）
+  function checkSizeBased() {
+    // 値の閾値は環境に合わせて調整可能（小さいと誤検出しやすい）
+    const threshold = 160; // px
+    const widthDiff = Math.abs(window.outerWidth - window.innerWidth);
+    const heightDiff = Math.abs(window.outerHeight - window.innerHeight);
+    return (widthDiff > threshold) || (heightDiff > threshold);
+  }
+
+  // -- 2) キーボードによる開発者ツール起動の抑止/検出（F12 / Ctrl+Shift+I / Cmd+Opt+I）
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'F12' ||
+        (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'i')) ||
+        (e.metaKey && e.altKey && (e.key === 'I' || e.key === 'i'))
+    ) {
+      // ブロックはできないが、検出フラグを立てる
+      devtoolsDetected = true;
+      showOverlay();
+      // preventDefaultはUI操作を抑えることがある（任意）
+      e.preventDefault();
+    }
+  }, {capture:true});
+
+  // -- 3) console ログの getter を利用した検出（ブラウザ依存）
+  function checkConsoleGetter() {
+    let detected = false;
+    try {
+      const testObj = {
+        toString: function() {
+          detected = true;
+          return '';
+        }
+      };
+      // 一部のブラウザでは console.log が toString を呼ぶことで検出できる
+      // 表示用のスペース付与で反応する実装があるため '%c' を付けて試す
+      console.log('%c', testObj);
+    } catch (err) {
+      // 無視
+    }
+    return detected;
+  }
+
+  // -- 4) 監視ループ（定期チェック）
+  function periodicCheck() {
+    // 複数条件を組み合わせる
+    if (devtoolsDetected) return;
+
+    if (checkSizeBased()) {
+      devtoolsDetected = true;
+      showOverlay();
+      return;
+    }
+
+    if (checkConsoleGetter()) {
+      devtoolsDetected = true;
+      showOverlay();
+      return;
+    }
+    // ここに他の検出ロジックを追加可能
+
+  }
+
+  let checkInterval = setInterval(periodicCheck, 700);
+
+  // -- 表示処理
+  function showOverlay() {
+    OVERLAY.classList.remove('hidden');
+    // optionally remove pointer events on page
+    document.documentElement.style.pointerEvents = 'none';
+    OVERLAY.style.pointerEvents = 'auto';
+  }
+
+  function hideOverlay() {
+    OVERLAY.classList.add('hidden');
+    document.documentElement.style.pointerEvents = '';
+  }
+
+  // 再確認ボタン
+  RETRY.addEventListener('click', () => {
+    // 再チェック（開発者ツールを閉じたかどうか）
+    // リトライ時は一度フラグをリセットして再判定
+    devtoolsDetected = false;
+    hideOverlay();
+
+    // 一度遅延を置いて再チェック（ツールが閉じられる時間を確保）
+    setTimeout(() => {
+      periodicCheck(); // immediate check
+    }, 500);
+  });
+
+  // 追加の注意：ウィンドウリサイズでもチェック
+  window.addEventListener('resize', () => {
+    if (!devtoolsDetected && checkSizeBased()) {
+      devtoolsDetected = true;
+      showOverlay();
+    }
+  });
+
+  // 最後に初回チェック
+  periodicCheck();
+
+})();
+</script>
+</body>
+</html>
